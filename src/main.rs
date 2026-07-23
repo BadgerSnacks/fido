@@ -1,23 +1,66 @@
 use std::fs;
-use std::path::Path;
-use std::sync::mpsc;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::collections::VecDeque;
+use std::thread::JoinHandle;
 
 struct FileRecord {
     name: String,
     extension: String,
     location: String,
-    last_modified: String,
-    created: String,
+    last_modified: std::time::SystemTime,
+    created: std::time::SystemTime,
     size: u64,
 }
 
 fn main() {
-    visit_dir(Path::new("./"));
+    let (path_tx, path_rx) = mpsc::channel::<PathBuf>();
+    let path_rx = Arc::new(Mutex::new(path_rx));
+
+    let (record_tx, record_rx) = mpsc::channel::<FileRecord>();
+
+    let mut worker_handles: Vec<thread::JoinHandle<()>> = Vec::new();
+
+    for i in 0..4 {
+        let path_rx_clone = Arc::clone(&path_rx);
+        let record_tx_clone = record_tx.clone();
+
+        let handle = thread::spawn(move || {
+           loop {
+               let path = {
+                 let receiver = path_rx_clone.lock().unwrap();
+                   receiver.recv()
+               };
+               match path {
+                   Ok(p) => {
+                       let record = file_processor(p);
+                       record_tx_clone.send(record).unwrap();
+                   },
+                   Err(e) => break,
+               }
+           }
+        });
+        worker_handles.push(handle);
+    }
+
+    let dfs_handle = thread::spawn( move || {
+        sniff(Path::new("./"), &path_tx);
+        drop(path_tx);
+    });
+
+    dfs_handle.join().unwrap();
+    for handle in worker_handles {
+        handle.join().unwrap();
+    }
+
+    for item in record_rx.iter() {
+        println!("Name: {}", item.name);
+    }
+
 }
 
-fn visit_dir(dir: &Path) {
+fn sniff(dir: &Path, tx: &mpsc::Sender<PathBuf>) {
+
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -36,10 +79,44 @@ fn visit_dir(dir: &Path) {
         };
 
         let path = entry.path();
-        println!("Name: {}", path.display());
 
         if path.is_dir() {
-            visit_dir(&path);
+            sniff(&path, &tx);
+        } else {
+            tx.send(path).unwrap();
         }
     }
+}
+
+fn file_processor (rx: PathBuf) -> FileRecord {
+
+    let name = rx
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+
+    let extension = rx
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+
+    let location = rx.display().to_string();
+
+    let last_modified: std::time::SystemTime = rx.metadata().unwrap().modified().unwrap();
+    let created: std::time::SystemTime = rx.metadata().unwrap().created().unwrap();
+
+    let size = rx.metadata().unwrap().len();
+
+    let file = FileRecord{
+        name: String::from(name),
+        extension: String::from(extension),
+        location: String::from(location),
+        last_modified,
+        created,
+        size,
+    };
+
+    file
 }

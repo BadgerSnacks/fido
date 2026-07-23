@@ -43,6 +43,8 @@ fn main() {
         worker_handles.push(handle);
     }
 
+    drop(record_tx);
+
     let dfs_handle = thread::spawn( move || {
         sniff(Path::new("./"), &path_tx);
         drop(path_tx);

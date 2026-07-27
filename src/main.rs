@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::thread::JoinHandle;
+use std::time::{Instant, SystemTime};
+use rusqlite::{Connection, Result};
 
 struct FileRecord {
     name: String,
@@ -14,6 +15,14 @@ struct FileRecord {
 }
 
 fn main() {
+
+    let result_rx = build_workers(4);
+    write_to_db(result_rx);
+
+}
+
+fn build_workers(thread_count: i16) -> mpsc::Receiver<FileRecord> {
+    let range :i16 = thread_count;
     let (path_tx, path_rx) = mpsc::channel::<PathBuf>();
     let path_rx = Arc::new(Mutex::new(path_rx));
 
@@ -21,24 +30,24 @@ fn main() {
 
     let mut worker_handles: Vec<thread::JoinHandle<()>> = Vec::new();
 
-    for i in 0..4 {
+    for i in 0..range {
         let path_rx_clone = Arc::clone(&path_rx);
         let record_tx_clone = record_tx.clone();
 
         let handle = thread::spawn(move || {
-           loop {
-               let path = {
-                 let receiver = path_rx_clone.lock().unwrap();
-                   receiver.recv()
-               };
-               match path {
-                   Ok(p) => {
-                       let record = file_processor(p);
-                       record_tx_clone.send(record).unwrap();
-                   },
-                   Err(e) => break,
-               }
-           }
+            loop {
+                let path = {
+                    let receiver = path_rx_clone.lock().unwrap();
+                    receiver.recv()
+                };
+                match path {
+                    Ok(p) => {
+                        let record = file_processor(p);
+                        record_tx_clone.send(record).unwrap();
+                    },
+                    Err(e) => break,
+                }
+            }
         });
         worker_handles.push(handle);
     }
@@ -55,10 +64,14 @@ fn main() {
         handle.join().unwrap();
     }
 
-    for item in record_rx.iter() {
-        println!("Name: {}", item.name);
-    }
+    record_rx
+    //for item in record_rx.iter() {
+    //    println!("Name: {}", item.name);
+    //}
+}
 
+fn write_to_db (tx: mpsc::Receiver<FileRecord>) {
+    
 }
 
 fn sniff(dir: &Path, tx: &mpsc::Sender<PathBuf>) {

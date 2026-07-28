@@ -71,7 +71,23 @@ fn build_workers(thread_count: i16) -> mpsc::Receiver<FileRecord> {
 }
 
 fn write_to_db (tx: mpsc::Receiver<FileRecord>) {
-    
+    if std::path::Path::new("fido_index.db").exists() {
+        return;
+    } else {
+        create_db();
+    }
+
+}
+
+fn create_db() {
+    let conn = match Connection::open("fido_index.db") {
+        Ok(conn) => conn,
+        Err(error) => {
+            eprintln!("Failed to open database {error}");
+            return;
+        }
+    };
+
 }
 
 fn sniff(dir: &Path, tx: &mpsc::Sender<PathBuf>) {

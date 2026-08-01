@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::env;
-use std::time::{Instant, SystemTime};
 use rusqlite::{params, Connection, Result};
 use chrono::{DateTime, Utc};
 use colored::Colorize;
@@ -20,6 +19,8 @@ struct FileRecord {
 fn main() {
     let args: Vec<String> = env::args().collect();
     dbg!(&args);
+
+    search_db("test1");
 
     //let result_rx = build_workers(4);
     //write_to_db(result_rx);
@@ -71,47 +72,6 @@ fn build_workers(thread_count: i16) -> mpsc::Receiver<FileRecord> {
     }
 
     record_rx
-}
-
-fn write_to_db (rx: mpsc::Receiver<FileRecord>) {
-    let mut conn = Connection::open("fido_index.db").unwrap();
-    match conn.execute(
-        r#"CREATE TABLE IF NOT EXISTS fido_index (
-        id INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        extension TEXT,
-        location TEXT NOT NULL,
-        created TEXT NOT NULL,
-        last_modified TEXT NOT NULL,
-        size INTEGER NOT NULL
-        )"#,
-        [],
-    ) {
-        Ok(_) => (),
-        Err(e) => panic!("error creating database: {}", e),
-    }
-
-    let mut db_tx = conn.transaction().unwrap();
-    let mut count: i32 = 0;
-
-    while let Ok(record) = rx.recv() {
-        match db_tx.execute(
-            "INSERT INTO fido_index (name, extension, location, created, last_modified, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![record.name, record.extension, record.location, record.created, record.last_modified, record.size],
-        ) {
-            Ok(_) => count += 1,
-            Err(e) => {
-                eprintln!("{}: {}", "Error inserting into database".red() , e);
-                continue;
-            }
-        }
-
-        if count % 10000 == 0 {
-            db_tx.commit().unwrap();
-            db_tx = conn.transaction().unwrap();
-        }
-    }
-    db_tx.commit().unwrap();
 }
 
 fn sniff(dir: &Path, tx: &mpsc::Sender<PathBuf>) {
@@ -177,4 +137,71 @@ fn file_processor (rx: PathBuf) -> FileRecord {
     };
 
     file
+}
+fn write_to_db (rx: mpsc::Receiver<FileRecord>) {
+    let mut conn = Connection::open("fido_index.db").unwrap();
+    match conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS fido_index (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        extension TEXT,
+        location TEXT NOT NULL,
+        created TEXT NOT NULL,
+        last_modified TEXT NOT NULL,
+        size INTEGER NOT NULL
+        )"#,
+        [],
+    ) {
+        Ok(_) => (),
+        Err(e) => panic!("error creating database: {}", e),
+    }
+
+    let mut db_tx = conn.transaction().unwrap();
+    let mut count: i32 = 0;
+
+    while let Ok(record) = rx.recv() {
+        match db_tx.execute(
+            "INSERT INTO fido_index (name, extension, location, created, last_modified, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![record.name, record.extension, record.location, record.created, record.last_modified, record.size],
+        ) {
+            Ok(_) => count += 1,
+            Err(e) => {
+                eprintln!("{}: {}", "Error inserting into database".red() , e);
+                continue;
+            }
+        }
+
+        if count % 10000 == 0 {
+            db_tx.commit().unwrap();
+            db_tx = conn.transaction().unwrap();
+        }
+    }
+    db_tx.commit().unwrap();
+}
+fn search_db (quarry: &str) -> rusqlite::Result<()> {
+
+    let conn = Connection::open("fido_index.db")?;
+    let mut stmt = conn.prepare("SELECT name, extension, location, created, last_modified, size FROM fido_index WHERE name LIKE ?1")?;
+
+    let pattern = format!("%{}%", quarry);
+    let rows = stmt.query_map(params![pattern], |row| {
+        Ok(FileRecord {
+            name: row.get(0)?,
+            extension: row.get(1)?,
+            location: row.get(2)?,
+            created: row.get(3)?,
+            last_modified: row.get(4)?,
+            size: row.get(5)?,
+
+        })
+    })?;
+
+    for result in rows {
+        match result {
+            Ok(record) => println!("Pretty print the struct here"),
+            Err(e) => eprintln!("{:?}", e),
+        }
+    }
+
+    Ok(())
 }
